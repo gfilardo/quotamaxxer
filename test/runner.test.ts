@@ -35,6 +35,7 @@ function fixture(t: TestContext) {
       console.log(fs.readFileSync(home+'/response','utf8'))
     }else{
       fs.writeFileSync('partial','saved')
+      if(mode==='ask'){console.log('I need your approval to run npm test.');process.exit(0)}
       if(mode==='slow')setInterval(()=>{},1000)
       else if(mode==='limit'){console.error('quota exceeded');process.exit(1)}
       else if(mode==='fail'){process.exit(2)}
@@ -323,4 +324,45 @@ else process.exit(5)
   assert.match(output, /flash  72.0% left/)
   assert.match(output, /five_hour  69.0% left/)
   assert(!fs.readFileSync(join(f.home, 'state.sqlite')).includes('private-test-data'))
+})
+
+test('path exclusion skips queued work and deep scans but allows same-named repositories', t => {
+  const f = fixture(t)
+  f.call('scan')
+  f.configure(['fake'], { exclude: [f.repo] })
+  f.call('run', '--now', '--backlog-only')
+  assert.match(f.call('backlog'), /queued/)
+  f.call('scan', '--deep')
+  assert.equal(fs.readFileSync(join(f.home, 'calls'), 'utf8'), 's')
+  project(join(f.repo, '..', 'group', 'demo'))
+  f.call('scan')
+  assert.equal(fs.readFileSync(join(f.home, 'calls'), 'utf8'), 'ss')
+  f.configure(['fake'])
+  f.call('run', '--now', '--backlog-only')
+  assert.doesNotMatch(f.call('backlog'), /queued/)
+})
+
+test('unanswered approval requests preserve partial changes without marking work ready', t => {
+  const f = fixture(t)
+  f.configure(['ask'])
+  f.call('run', '--now')
+  assert.match(f.call('backlog'), /failed.*interactive approval/)
+  assert.match(f.call('review'), /partial/)
+})
+
+test('old worker defaults upgrade without changing custom commands or discovery', t => {
+  const f = fixture(t)
+  const providers = { codex: ['codex', 'exec', '--sandbox', 'workspace-write'],
+    claude: ['claude', '-p', '--permission-mode', 'acceptEdits'], antigravity: ['agy', '-p'], custom: ['my-cli'] }
+  f.configure([], { providers })
+  const result = spawnSync(process.execPath, ['--input-type=module', '-e', `
+    import { config, Store } from './src/core.ts'
+    import { Pool } from './src/agents.ts'
+    const pool = new Pool(new Store(), config())
+    console.log(JSON.stringify([pool.cfg.providers, pool.command('claude', true)]))
+  `], { env: f.env, encoding: 'utf8' })
+  assert.equal(result.status, 0, result.stderr)
+  const [commands, discovery] = JSON.parse(result.stdout)
+  assert.deepEqual(commands, { ...defaults.providers, custom: ['my-cli'] })
+  assert.deepEqual(discovery, ['claude', '-p', '--tools', '', '--'])
 })

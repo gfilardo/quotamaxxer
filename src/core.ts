@@ -34,9 +34,9 @@ export const defaults = {
   roots: ['~/code'], exclude: [] as string[], start: '23:00', end: '07:00', parallel: 2,
   notify: true, timeout_minutes: 60, cooldown_minutes: 60,
   providers: {
-    codex: ['codex', 'exec', '--sandbox', 'workspace-write'],
-    claude: ['claude', '-p', '--permission-mode', 'acceptEdits'],
-    antigravity: ['agy', '-p']
+    codex: ['codex', '--ask-for-approval', 'never', 'exec', '--sandbox', 'workspace-write'],
+    claude: ['claude', '-p', '--permission-mode', 'auto'],
+    antigravity: ['agy', '--mode', 'auto', '--sandbox', '--disable-slash-commands', '-p']
   }
 }
 const hour = z.string().regex(/^(?:[01]\d|2[0-3]):[0-5]\d$/)
@@ -48,9 +48,35 @@ const schema = z.object({
   cooldown_minutes: z.number().positive(), providers: commands, discovery: z.record(z.string(), z.array(z.string()).min(1)).optional()
 })
 export type Config = z.infer<typeof schema>
+const legacyProviders: Record<string, string[]> = {
+  codex: ['codex', 'exec', '--sandbox', 'workspace-write'],
+  claude: ['claude', '-p', '--permission-mode', 'acceptEdits'],
+  antigravity: ['agy', '-p']
+}
 export function config(): Config {
   const path = file('config.json')
-  return schema.parse({ ...defaults, ...(fs.existsSync(path) ? JSON.parse(read(path)) : {}) })
+  const cfg = schema.parse({ ...defaults, ...(fs.existsSync(path) ? JSON.parse(read(path)) : {}) })
+  // Upgrade only exact old defaults in memory. Keep custom commands and disabled providers intact.
+  for (const name of Object.keys(defaults.providers) as (keyof typeof defaults.providers)[]) {
+    if (JSON.stringify(cfg.providers[name]) === JSON.stringify(legacyProviders[name]))
+      cfg.providers[name] = [...defaults.providers[name]]
+  }
+  return cfg
+}
+export function setProjects(paths: string[], enabled: boolean) {
+  const path = file('config.json')
+  const raw = fs.existsSync(path) ? JSON.parse(read(path)) : defaults
+  const cfg = schema.parse({ ...defaults, ...raw })
+  const excluded = new Set(cfg.exclude)
+  for (const repo of paths) {
+    if (enabled) excluded.delete(repo)
+    else excluded.add(repo)
+  }
+  cfg.exclude = [...excluded]
+  const tmp = path + '.' + process.pid + '.tmp'
+  fs.writeFileSync(tmp, JSON.stringify({ ...raw, exclude: cfg.exclude }, null, 2) + '\n', { flag: 'wx' })
+  try { fs.renameSync(tmp, path) } finally { fs.rmSync(tmp, { force: true }) }
+  return cfg
 }
 export function within(c: Config, now = new Date().toTimeString().slice(0, 5)) {
   return c.start < c.end ? c.start <= now && now < c.end : c.start <= now || now < c.end

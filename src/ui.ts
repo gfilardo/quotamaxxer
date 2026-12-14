@@ -1,9 +1,11 @@
+import { configureClaude } from './claude.ts'
 import fs from 'node:fs'
 import { basename } from 'node:path'
 import { emitKeypressEvents, type Key } from 'node:readline'
 import { spawn } from 'node:child_process'
-import { Store, type Config, clean, doctor, installations, file, within, type Task, config } from './core.ts'
+import { Store, type Config, clean, doctor, installations, file, within, type Task, config, setProjects } from './core.ts'
 import { refreshUsage, usageLines } from './quota.ts'
+import { projectPaths } from './discovery.ts'
 import { control } from './runner.ts'
 
 function tail(path: string) {
@@ -28,6 +30,7 @@ export function tui(db: Store, cfg: Config) {
   const { stdin, stdout } = process
   if (!stdin.isTTY || !stdout.isTTY) throw Error('Use an interactive terminal or run quotamaxxer status')
   let tab = 0, index = 0, expanded = false, scroll = 0, message = '', confirm = '', length = 0
+  let paths: string[] = []
   let selected: Task | undefined
   let providers = installations(cfg)
   async function refresh() {
@@ -74,8 +77,15 @@ export function tui(db: Store, cfg: Config) {
         '', 'PROVIDERS', ...agents.map(a => a.text), '', 'RECENT ACTIVITY',
         ...tasks.sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 6).map(t => t.status.padEnd(12) + t.title)]
       if (!tasks.length) rows.push('No tasks yet. Press s to scan projects with AI.')
-    } else if (tab === 1) rows = db.projects().map(p => p.status.padEnd(12) + '  ' + p.count + ' items  ' + p.repo)
-    else if (tab === 3) rows = agents.map(a => a.text)
+    } else if (tab === 1) {
+      const projects = new Map(db.projects().map(p => [p.repo, p]))
+      rows = paths.map(path => {
+        const p = projects.get(path), skipped = cfg.exclude.includes(path)
+        const status = skipped ? 'Excluded' : p ? p.count + ' items · ' + p.status : 'Not scanned'
+        return (skipped ? '[ ] ' : '[✓] ') + basename(path) + '  ·  ' + status + '  ·  ' + path
+      })
+      if (!rows.length) rows.push('No repositories found. Check roots and exclusions in Settings.')
+    } else if (tab === 3) rows = agents.map(a => a.text)
     else if (tab === 7) rows = usageLines(db, cfg, true)
     else if (tab === 6) rows = ['CONFIGURATION', file('config.json'), 'Edit this file to change settings for the next run.', '',
       'Roots    ' + cfg.roots.join(', '), 'Exclude  ' + (cfg.exclude.join(', ') || 'none'),
@@ -121,8 +131,8 @@ export function tui(db: Store, cfg: Config) {
       dim('─'.repeat(w)), views.map((v, i) => i === tab ? accent((i + 1) + ' ' + v) : dim((i + 1) + ' ' + v)).join('  '),
       ' ' + clip(clean(activity), w - 1), '', ...body.slice(0, h), ...Array(Math.max(0, h - body.length)).fill(''),
       dim('─'.repeat(w)), paint(215, clip(confirm ? 'Confirm ' + confirm + '?  y yes · any other key cancels' : clean(message), w)),
-      dim(clip('↑↓ select   Enter details   Tab switch   s scan  D deep  r run   p pause/resume   q close', w)),
-      dim(clip('a approve   ! prioritize   x cancel   t retry   d mark merged   1–8 views', w))
+      dim(clip(tab === 1 ? '↑↓ select   Space toggle   a enable all   n disable all' : '↑↓ select   Enter details   Tab switch   s scan  D deep  r run   p pause/resume   q close', w)),
+      dim(clip(tab === 7 ? 'c enable Claude quota in user settings   Tab switch   q close' : tab === 1 ? 'Tab switch   s scan   D deep   r run   q close' : 'a approve   ! prioritize   x cancel   t retry   d mark merged   1–8 views', w))
     ]
     if (stdout.columns < 108) screen[2] = views.map((v, i) => i === tab ? accent((i + 1) + ' ' + v) : dim(String(i + 1))).join('  ')
     if (stdout.columns < 65 || stdout.rows < 14) {
@@ -144,11 +154,13 @@ export function tui(db: Store, cfg: Config) {
         const [action, id] = confirm.split(' ')
         confirm = ''
         if (s === 'y') {
-          if (id) control(db, id, action); else launch(action)
+          if (action === 'enable') message = configureClaude(true)
+          else if (id) control(db, id, action); else launch(action)
         }
       } else if (k.name === 'tab' || /^[1-8]$/.test(s)) {
         tab = k.name === 'tab' ? (tab + (k.shift ? 7 : 1)) % 8 : Number(s) - 1
         expanded = false; index = 0; cfg = config()
+        if (tab === 1) paths = projectPaths(cfg)
         if (tab === 3 || tab === 6 || tab === 7) void refresh()
       } else if (k.name === 'return' || k.name === 'escape') {
         expanded = k.name === 'return' && !!selected && !expanded; focused = selected?.id || ''; scroll = 0
@@ -156,7 +168,13 @@ export function tui(db: Store, cfg: Config) {
         const delta = k.name === 'up' ? -1 : 1
         if (expanded) scroll = Math.max(0, scroll + delta)
         else index = Math.max(0, Math.min(length - 1, index + delta))
-      } else if (s === 'p') db.pause(!db.paused())
+      } else if (tab === 1 && paths.length && (k.name === 'space' || s === 'a' || s === 'n')) {
+        const single = k.name === 'space'
+        const enabled = single ? cfg.exclude.includes(paths[index]) : s === 'a'
+        cfg = setProjects(single ? [paths[index]] : paths, enabled)
+        message = 'Saved · applies to the next scan or run'
+      } else if (tab === 7 && s === 'c') confirm = 'enable Claude quota in user settings'
+      else if (s === 'p') db.pause(!db.paused())
       else if (s === 'D') confirm = 'deep'
       else if (s === 's' || s === 'r') confirm = s === 's' ? 'scan' : 'run'
       else if (selected) {

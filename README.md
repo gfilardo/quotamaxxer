@@ -11,29 +11,84 @@ npm ci
 ./quotamaxxer doctor
 ./quotamaxxer init
 open -e ~/.quotamaxxer/config.json
-./quotamaxxer scan --local
 ./quotamaxxer
 ```
 
+On later visits, just run `./quotamaxxer` and press **`2`** to choose projects. See [Using the TUI](#using-the-tui) for the full workflow.
+
 For a global command, run `npm link` from the checkout. The TypeScript entry point runs directly without a build step. Keep the checkout in place.
 
-**Choose trusted roots before an AI scan.** The default is `["~/code"]`. You can start with one project, for example `["~/code/gf-notebook"]`. The scanner checks each root even if it is itself a Git repository, direct children, and projects inside one level of grouping directories. `exclude` contains directory names. A repository needs at least one commit.
+**Choose trusted roots before an AI scan.** The default is `["~/code"]`. You can start with one project, for example `["~/code/gf-notebook"]`. The scanner checks each root even if it is itself a Git repository, direct children, and projects inside one level of grouping directories. `exclude` accepts directory names and absolute repository paths. A repository needs at least one commit.
 
-The offline preview reads local files without invoking providers. It lists potential task lines, not every excerpt the model will see. **A normal scan sends selected documentation and source excerpts to the configured AI providers**, including uncommitted documentation. Use only projects you can share with them. File filters cannot detect all secrets. Agent CLIs may also store prompts and outputs. Check your account, permissions and billing settings before unattended use.
+For an optional offline preview, run `./quotamaxxer scan --local`. It reads local files without invoking providers. It lists potential task lines, not every excerpt the model will see. **A normal scan sends selected documentation and source excerpts to the configured AI providers**, including uncommitted documentation. Use only projects you can share with them. File filters cannot detect all secrets. Agent CLIs may also store prompts and outputs. Check your account, permissions and billing settings before unattended use.
 
-## Dashboard
+## Using the TUI
 
-Run `./quotamaxxer` in a terminal. The overview shows queue counts, provider status and recent activity. Use Tab or 1–8 for Overview, Projects, Backlog, Agents, Worktrees, Review, Settings and Quota. The Agents view tails the selected worker's output. Settings displays the configuration path. Edit the JSON file to change future runs.
+Open an interactive terminal at least 65 columns wide and 14 rows tall. Run `./quotamaxxer` from the checkout. If the dashboard was open during an update, press `q` and reopen it to load the new version.
 
-| Keys | Action |
+**Quick start for one project** — Press `2`, then `n` to uncheck all listed projects. Use `↑` and `↓` to highlight the project you want and press `Space` to check it. Press `r`, then `y` to scan and start work now. Press `4` to watch progress.
+
+### Choose projects before scanning
+
+Press **`2`** to open **Projects**. This lists local Git repositories even before your first AI scan. **`[✓]` means included** and **`[ ]` means excluded**. Highlighting a row only moves the cursor. Scans and runs use **all checked projects**.
+
+| Key in Projects | Action |
 | --- | --- |
-| ↑ ↓, Enter, Esc | Select, open or scroll through details, return |
-| s, D, r | Start standard discovery, deep discovery or run now in the background |
-| p | Pause or re-enable work |
-| a, ! | Approve a held task or raise priority to P0 |
-| x, t, d | Cancel, retry, or mark reviewed work merged |
-| y | Confirm the pending action |
-| q | Exit the dashboard. Background workers continue |
+| `↑` / `↓` | Move between repositories |
+| `Space` | Check or uncheck the highlighted repository |
+| `n` | Uncheck all listed repositories |
+| `a` | Check all listed repositories |
+
+Selections save immediately by absolute path. They apply to the next standard or deep scan, manual run, scheduled run or backlog-only run. Unchecking a project preserves its tasks and history. Work already underway continues. Newly discovered repositories are included by default.
+
+**Missing a project?** Press `7` to check the configuration path, roots and exclusions. Directory-name exclusions hide matching directories entirely. Edit the JSON file if needed, then press `2` to reload the list.
+
+### Scan first or start now
+
+These shortcuts work from any tab. Press **`y`** to confirm a scan, run or task action. Press `Esc` to cancel the prompt.
+
+| Goal | Keys | What happens |
+| --- | --- | --- |
+| Inspect the backlog first | `s` then `y` | Scan for tasks without implementing them. Press `3` to inspect the results. |
+| Look for additional work | `D` then `y` | Run a deep scan in a disposable copy. AI-suggested tasks start on hold. |
+| Start work immediately | `r` then `y` | Scan and implement eligible tasks, even outside scheduled hours. No separate scan is needed. |
+
+Wait for an active scan or run to finish before starting another. Use `4` to select an agent and follow its log. If a task is held, open `3`, select it, press `Enter` to read the details, then `a` and `y` to approve it.
+
+### Navigate the dashboard
+
+Press a number to jump to a view. Use `Tab` or `Shift+Tab` to cycle forward or backward. In task lists, press `Enter` to open details, `↑` / `↓` to scroll and `Esc` to return.
+
+| Key | View | What to look for |
+| --- | --- | --- |
+| `1` | Overview | Queue counts, provider status and recent activity |
+| `2` | Projects | Repository checkboxes |
+| `3` | Backlog | Task descriptions, dependencies and reasons for holds |
+| `4` | Agents | Worker status and live output for the selected agent |
+| `5` | Worktrees | Paths to the separate Git checkouts where agents work |
+| `6` | Review | Completed changes, failed attempts and agent feedback |
+| `7` | Settings | Configuration file path, project roots, hours and worker limits |
+| `8` | Quota | Provider usage, reset times and routing history |
+
+### Manage tasks and review changes
+
+Select a task in Backlog, Worktrees or Review, then press the action key followed by `y`.
+
+| Key | Action |
+| --- | --- |
+| `a` | Approve a held task and queue it. In **Projects**, this key enables all listed repositories immediately. |
+| `!` | Raise priority to P0 |
+| `x` | Cancel the selected task |
+| `t` | Retry a failed, cancelled, paused or review task |
+| `d` | Mark the task done after manually merging its changes |
+
+Press `6` and open a task with `Enter` to find its worktree and read the agent's output. Inspect the diff, run tests and merge the branch yourself. **`d` only updates the task status.**
+
+### Pause, quit or run overnight
+
+- **`p`** immediately pauses work and blocks new runs. Press `p` again to re-enable work, then `r` and `y` to continue immediately.
+- **`q`** closes the dashboard. Background workers continue.
+- **Leaving the TUI open does not start work at 23:00.** The `IN WINDOW` indicator means the current time falls within the configured hours. For automatic runs, use `./quotamaxxer install` once and keep your Mac awake and logged in. The [overnight scheduler](#overnight-operation) checks every five minutes and works with the TUI closed.
 
 ## Command line
 
@@ -68,7 +123,7 @@ Plain `run` respects the configured hours. The old `--force` alias still works. 
 
 ## Quota and routing
 
-Run `quotamaxxer usage` to check availability, remaining percentages, reset times and recent decisions. Use `--history` for recent samples or `--cached` to avoid provider calls. No inference request is needed for usage checks. The Quota view refreshes while open. Measurements are cached for up to 15 minutes. A passed reset time invalidates that window. Explicit backend blocks persist until a fresh reading clears them.
+Run `quotamaxxer usage` to check availability, remaining percentages, reset times and recent decisions. Use `--history` for recent samples or `--cached` to avoid provider calls. No inference request is needed for usage checks. Press `8` to see individual limits and reset times. The Quota tab checks usage on entry and every minute while open. Measurements are cached for up to 15 minutes. A passed reset time invalidates that window. Explicit backend blocks persist until a fresh reading clears them.
 
 | Provider | Measurement |
 | --- | --- |
@@ -76,15 +131,15 @@ Run `quotamaxxer usage` to check availability, remaining percentages, reset time
 | Antigravity | agy usage --json, remaining fraction and reset by bucket |
 | Claude Code | rate_limits from the Claude status line, when configured |
 
-Claude Code can feed the importer from a status-line shell script. After capturing its stdin once, add this line and keep using the same JSON for your normal display. Provide the full executable path if needed.
+### Enable Claude quota reporting
 
-```sh
-input=$(cat)
-printf '%s' "$input" | /absolute/path/to/quotamaxxer usage --claude-stdin
-# Continue rendering the status line from "$input".
-```
+Press **`8` → `c` → `y`** in the dashboard or run `./quotamaxxer claude-quota install`. This updates the user-level Claude Code status line in `~/.claude/settings.json` (or `CLAUDE_CONFIG_DIR`). It preserves an existing command or adds a compact remaining-quota display. Restart interactive Claude Code and use it normally. Check `./quotamaxxer usage --cached` or press `8` after Claude reports limits.
 
-The importer only retains normalized quota samples. Claude may supply no limits before the first response. No hook is installed automatically. Run this with the same QM_HOME and account as the scheduler. Use `usage --cached` to verify the result.
+The status line sends five-hour and weekly readings to Quotamaxxer when Claude supplies them. It makes no extra model requests. Headless runs alone do not keep the readings fresh. After 15 minutes without updates the TUI shows `Unknown`. Rerun setup after moving the checkout, changing Node paths or switching `QM_HOME`. Run `./quotamaxxer claude-quota uninstall` to restore the previous status line.
+
+For a custom integration, pipe Claude's status-line JSON to `./quotamaxxer usage --claude-stdin` instead of installing the wrapper.
+
+The importer only retains normalized quota samples. Claude may supply no limits before the first response. Run this with the same QM_HOME and account as the scheduler. Use `usage --cached` to verify the result.
 
 The default strategy is **adaptive**. Add the following fields to your config to customize it. Example model names are placeholders and must be replaced with actual CLI model IDs or omitted. Existing configuration files inherit missing defaults.
 
@@ -140,8 +195,14 @@ The first standard scan after upgrading establishes a file index. Existing IDs a
 
 - High-risk proposals and tasks citing local changes start **held**. Approval allows a run using the task description. Uncommitted files are never copied into a worktree.
 - Eligible tasks are **queued**. Dependencies must be marked **done** before dependent work starts. A rescan can update priorities or hold tasks again when inputs change.
-- Each task runs in `~/.quotamaxxer/trees/TASK_ID` on branch `qm/TASK_ID`. A successful agent exit with changes means **review**. Check status, diffs, new files and tests yourself. Git worktrees share metadata and do not provide security isolation.
+- Each task runs in `~/.quotamaxxer/trees/TASK_ID` on branch `qm/TASK_ID`. A successful agent exit with changes normally means **review**. If the final response appears to ask for interactive approval, the task is marked **failed** and retains its edits. Select it and press `t` then `y` to retry. Check status, diffs, new files and tests yourself. Git worktrees share metadata and do not provide security isolation.
 - Review output includes the branch, worktree, change statistics, untracked names, log path and final agent output. The runner does not merge or publish. After merging into the project checkout, mark the task done. Clean up worktrees manually when no longer needed.
+
+## Unattended workers
+
+Implementation runs use Claude Code `--permission-mode auto`, Antigravity `--mode auto --sandbox`, and Codex `--ask-for-approval never` with `workspace-write`. Exact previous defaults upgrade in memory when the process starts. Custom commands and discovery settings stay unchanged.
+
+Automatic permission decisions can allow local project code to run without confirmation. Use trusted repositories. A provider can still deny commands or lack auto mode support. Workers are instructed to continue permitted work and report skipped checks. Review the test results before merging.
 
 ## Overnight operation
 

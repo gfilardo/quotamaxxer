@@ -1,4 +1,5 @@
 #!/usr/bin/env -S node --disable-warning=ExperimentalWarning
+import { configureClaude } from './claude.ts'
 import fs from 'node:fs'
 import { Command } from 'commander'
 import { Store, home, defaults, file, config, doctor, clean } from './core.ts'
@@ -22,15 +23,25 @@ cli.command('doctor').description('Check agent installation and login status').o
     if (result.enabled && (!result.path || ['Signed out', 'Unknown'].includes(result.auth))) process.exitCode = 1
   }
 })
+cli.command('claude-quota <action>').description('Install or uninstall Claude Code status-line quota reporting')
+  .action(action => {
+    if (!['install', 'uninstall'].includes(action)) throw Error('Choose install or uninstall')
+    console.log(configureClaude(action === 'install'))
+  })
 cli.command('usage').description('Check quota windows and routing history')
   .option('--history', 'Include recent measurements and outcomes').option('--cached', 'Do not contact providers')
+  .option('--display', 'Show imported Claude limits in the status line')
   .option('--claude-stdin', 'Import Claude status-line JSON from stdin').action(async opts => {
-    const db = new Store(), c = config()
     if (opts.claudeStdin) {
       const raw = JSON.parse(fs.readFileSync(0, 'utf8'))
-      if (raw.rate_limits) saveReading(db, 'claude', parseQuota('claude', raw))
+      if (!raw?.rate_limits || !Object.values(raw.rate_limits).some(Boolean)) return
+      const reading = parseQuota('claude', raw)
+      saveReading(new Store(), 'claude', reading)
+      if (opts.display) console.log(reading.windows.map(w =>
+        clean(w.label.replace('five_hour', '5h').replace('seven_day', '7d')) + ' ' + Number(w.left.toFixed(1)) + '% left').join(' · '))
       return
     }
+    const db = new Store(), c = config()
     if (!opts.cached) await refreshUsage(db, c, await doctor(c), true)
     console.log(usageLines(db, c, opts.history).join('\n'))
   })

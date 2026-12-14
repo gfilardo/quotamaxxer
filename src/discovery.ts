@@ -6,7 +6,7 @@ import { type Config, type Task, type Project, git, home, hash, now, file, read,
 import { plan, commitScan, code, matchDoc, sensitive, shortlist, context, type Doc } from './memory.ts'
 import { Pool, limited, scanLog } from './agents.ts'
 
-export function repos(c: Config) {
+export function projectPaths(c: Config) {
   const found = new Set<string>()
   function visit(path: string, depth: number) {
     if (path === home || c.exclude.includes(basename(path))) return
@@ -21,6 +21,9 @@ export function repos(c: Config) {
   }
   for (const root of c.roots) visit(resolve(root.replace(/^~(?=\/|$)/, homedir())), 0)
   return [...found].sort()
+}
+export function repos(c: Config) {
+  return projectPaths(c).filter(path => !c.exclude.includes(path))
 }
 export function collect(repo: string) { return plan(undefined, repo, true) }
 export function preview(repo: string, docs: Doc[]) {
