@@ -115,3 +115,17 @@ test('failed batch never advances the project baseline, successful parts are reu
   f.scan()
   assert.equal(f.calls().length, 3)
 })
+
+test('discovery sends the 35 highest ranked prior tasks in one request', t => {
+  const f = fixture(t)
+  const others = Array.from({ length: 35 }, (_, i) => ({ ...proposal, title: 'Archive invoices ' + i }))
+  f.response([...others, proposal])
+  f.scan()
+  f.write('ROADMAP.md', '- [ ] Export reports as PDF with bookmarks')
+  f.response([])
+  f.scan()
+  const calls = f.calls()
+  assert.equal(calls.length, 2)
+  assert.match(calls[1], /"title":\s*"Export reports as PDF"/)
+  assert.equal(calls[1].match(/Archive invoices /g)?.length, 34)
+})

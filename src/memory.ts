@@ -1,9 +1,7 @@
 import fs from 'node:fs'
 import { basename, join } from 'node:path'
 import { createHash } from 'node:crypto'
-import { spawnSync } from 'node:child_process'
-import { fileURLToPath } from 'node:url'
-import { clean, file, git, hash, now, type Store, type Task } from './core.ts'
+import { clean, git, hash, now, type Store, type Task } from './core.ts'
 
 export const matchDoc = /(?:todo|to-do|roadmap|improvement|backlog|tasks?|plan|next[-_ ]steps|bugs?|ideas?|milestone|proposal)/i
 export const sensitive = /(?:^|\/)(?:\.|node_modules\/|vendor\/|dist\/|build\/)|(?:secret|credential|private.key|password)/i
@@ -130,14 +128,6 @@ const words = (s: string) => new Set(s.toLowerCase().match(/[\p{L}\d]{3,}/gu) ||
 function lexical(a: Set<string>, b: Set<string>) {
   return [...a].filter(v => b.has(v)).length / Math.sqrt(Math.max(1, a.size * b.size))
 }
-function embeddings(texts: string[]) {
-  if (process.platform !== 'darwin' || !fs.existsSync('/usr/bin/swift')) return [] as number[][]
-  const helper = fileURLToPath(new URL('./similarity.swift', import.meta.url))
-  const result = spawnSync('/usr/bin/swift', ['-module-cache-path', file('swift-cache'), helper],
-    { input: JSON.stringify(texts), encoding: 'utf8', timeout: 12000, maxBuffer: 16000000 })
-  if (result.status !== 0) return [] as number[][]
-  try { return JSON.parse(result.stdout) as number[][] } catch { return [] as number[][] }
-}
 // Similarity chooses what to show the model. It never silently merges two jobs.
 export function shortlist(prior: Task[], docs: Doc[]) {
   if (prior.length <= 35) return prior
@@ -148,9 +138,7 @@ export function shortlist(prior: Task[], docs: Doc[]) {
     t, score: lexical(query, words(t.title + ' ' + t.detail)) +
       (sources(t).some(path => paths.has(path)) ? 0.25 : 0)
   })).sort((a, b) => b.score - a.score)
-  const [vector, ...candidates] = embeddings([text.slice(0, 6000), ...ranked.slice(0, 400).map(({ t }) => t.title)])
-  if (vector) for (const [i, v] of candidates.entries()) ranked[i].score += v.reduce((sum, n, j) => sum + n * vector[j], 0)
-  return ranked.sort((a, b) => b.score - a.score).slice(0, 35).map(v => v.t)
+  return ranked.slice(0, 35).map(v => v.t)
 }
 export function context(prior: Task[], notes: string[]) {
   return JSON.stringify({
