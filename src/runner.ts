@@ -11,6 +11,26 @@ export function control(db: Store, id: string, action: string) {
     if (!t) throw Error('Unknown task ' + id)
     if (action === 'cancel' && t.status === 'running') { db.set('cancel:' + id, true); return }
     if (t.status === 'running') throw Error('Worker is active')
+    if (action === 'skip' || action === 'unskip') {
+      if (['done', 'stale'].includes(t.status)) throw Error('Task is no longer in the backlog')
+      db.save({ ...t, skipped: action === 'skip' }, action)
+      return
+    }
+    if (action === 'delete-tree' || action === 'discard-tree') {
+      const tree = t.tree
+      if (!tree || !t.base || !/^[a-zA-Z0-9_-]+$/.test(id) || tree !== file('trees/' + id) ||
+        fs.lstatSync(tree).isSymbolicLink() || !fs.lstatSync(join(tree, '.git')).isFile() ||
+        git(tree, 'branch', '--show-current') !== 'qm/' + id ||
+        git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir') !== git(t.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
+        throw Error('Unexpected worktree or branch')
+      const discard = action === 'discard-tree'
+      if (!discard && git(tree, 'status', '--porcelain', '--ignored', '--untracked-files=all'))
+        throw Error('Unsaved files. Commit, move or use X to discard.')
+      git(t.repo, 'worktree', 'remove', ...(discard ? ['--force'] : []), tree)
+      db.save({ ...t, tree: undefined, pendingReview: false, reason: action,
+        status: t.status === 'done' ? 'done' : 'cancelled' }, action)
+      return
+    }
     if (action === 'retry') {
       if (!['failed', 'cancelled', 'review', 'paused'].includes(t.status)) throw Error('Cannot retry this task')
       if (t.provider) db.set('limit:' + t.provider, 0)
@@ -23,6 +43,7 @@ export function control(db: Store, id: string, action: string) {
     db.set('cancel:' + id, false)
     db.save({ ...t, reason: action })
   })
+  if (action === 'delete-tree' || action === 'discard-tree') fs.writeFileSync(file('review.md'), review(db))
 }
 export function review(db: Store) {
   const tasks = db.tasks().filter(t => t.tree).sort((a, b) => b.updated.localeCompare(a.updated))
@@ -54,6 +75,7 @@ const approvalRequest = /\b(?:i (?:need|require) (?:your |explicit )*(?:approval
 
 async function execute(pool: Pool, t: Task, p: string, stop: () => string) {
   const db = pool.store
+  const removed = !t.tree
   const previousAttempt = t.output?.slice(-1000)
   const branch = 'qm/' + t.id, tree = file('trees/' + t.id), log = file(t.id + '.log')
   Object.assign(t, { tree, log, model: pool.choices.get(p)?.model, reviewer: undefined, reviewModel: undefined, feedback: undefined, provider: p, status: 'running', reason: '', output: '' })
@@ -61,11 +83,14 @@ async function execute(pool: Pool, t: Task, p: string, stop: () => string) {
   console.log(t.id, p, clean(t.title))
   try {
     if (!fs.existsSync(tree)) {
-      if (t.base) throw Error('Restore missing worktree before retry')
-      const base = git(t.repo, 'rev-parse', 'HEAD')
-      git(t.repo, 'worktree', 'add', '-b', branch, tree, base)
-      t.base = base
-      db.save(t)
+      if (t.base && !removed) throw Error('Restore missing worktree before retry')
+      if (t.base) git(t.repo, 'worktree', 'add', tree, branch)
+      else {
+        const base = git(t.repo, 'rev-parse', 'HEAD')
+        git(t.repo, 'worktree', 'add', '-b', branch, tree, base)
+        t.base = base
+        db.save(t)
+      }
     }
     if (!t.base || git(tree, 'branch', '--show-current') !== branch ||
       git(tree, 'rev-parse', '--path-format=absolute', '--git-common-dir') !== git(t.repo, 'rev-parse', '--path-format=absolute', '--git-common-dir'))
@@ -147,7 +172,7 @@ Task: ${t.title}\nAcceptance: ${t.detail}\nPatch:\n${diff}`
       }
       if (result.code !== 0 || !result.stdout.trim()) continue
       const latest = db.tasks().find(row => row.id === t.id)
-      if (!latest || latest.status !== 'review') return
+      if (!latest || latest.skipped || latest.status !== 'review') return
       db.save({ ...latest, pendingReview: false, reviewer: p, reviewModel: pool.choices.get(p)?.model, feedback: result.stdout.slice(-6000) })
       fs.writeFileSync(file('review.md'), review(db))
       outcome = 'ok'
@@ -182,11 +207,11 @@ export async function work(pool: Pool, mode: 'run' | 'scan', force = false, refr
       const active = new Set<Promise<void>>(), attempts = new Map<string, Set<string>>()
       db.set('activity', 'Implementing tasks')
       while (true) {
-        if (!stop() && active.size < cfg.parallel && db.tasks().some(t => ['queued', 'paused'].includes(t.status))) await pool.refresh()
+        if (!stop() && active.size < cfg.parallel && db.tasks().some(t => !t.skipped && ['queued', 'paused'].includes(t.status))) await pool.refresh()
         const tasks = db.tasks()
         const done = new Set(tasks.filter(t => t.status === 'done').map(t => t.id))
         const candidates = tasks.filter(t => (valid.has(t.repo) || t.status === 'paused' && reposAllowed.has(t.repo)) &&
-          ['queued', 'paused'].includes(t.status) && t.deps.every(d => done.has(d)))
+          !t.skipped && ['queued', 'paused'].includes(t.status) && t.deps.every(d => done.has(d)))
           .sort((a, b) => Number(b.status === 'paused') - Number(a.status === 'paused'))
         for (const t of candidates) {
           if (stop() || active.size >= cfg.parallel) break
@@ -207,7 +232,7 @@ export async function work(pool: Pool, mode: 'run' | 'scan', force = false, refr
       if (cfg.routing.crossProviderReview && !stop()) {
         for (const t of db.tasks()) {
           if (stop()) break
-          if (t.status === 'review' && t.pendingReview && !t.feedback && reposAllowed.has(t.repo) && t.base && t.tree && t.provider)
+          if (!t.skipped && t.status === 'review' && t.pendingReview && !t.feedback && reposAllowed.has(t.repo) && t.base && t.tree && t.provider)
             await independentReview(pool, t, stop)
         }
       }

@@ -78,9 +78,16 @@ Select a task in Backlog, Worktrees or Review, then press the action key followe
 | --- | --- |
 | `a` | Approve a held task and queue it. In **Projects**, this key enables all listed repositories immediately. |
 | `!` | Raise priority to P0 |
+| `k` | In Backlog, skip or unskip the selected task. The flag survives rescans and leaves dependencies blocked. |
+| `w` | In Worktrees, remove a clean worktree and keep its branch. |
+| `X` | In Worktrees, discard the worktree **including uncommitted edits, untracked and ignored files**. The branch and commits remain. |
 | `x` | Cancel the selected task |
 | `t` | Retry a failed, cancelled, paused or review task |
 | `d` | Mark the task done after manually merging its changes |
+
+Use `./quotamaxxer skip ID` or `./quotamaxxer unskip ID` to change the flag from the CLI. Skipped tasks remain visible with their underlying status. Unskipping a held task leaves it held.
+
+Use `./quotamaxxer delete-tree ID` for clean worktrees. **`./quotamaxxer discard-tree ID --yes` permanently discards unsaved files.** Both commands preserve done tasks and cancel unfinished tasks so the scheduler won't recreate their trees. Retry checks out the retained branch. Running workers must finish or be cancelled first.
 
 Press `6` and open a task with `Enter` to find its worktree and read the agent's output. Inspect the diff, run tests and merge the branch yourself. **`d` only updates the task status.**
 

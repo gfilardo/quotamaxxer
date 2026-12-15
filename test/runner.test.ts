@@ -366,3 +366,41 @@ test('old worker defaults upgrade without changing custom commands or discovery'
   assert.deepEqual(commands, { ...defaults.providers, custom: ['my-cli'] })
   assert.deepEqual(discovery, ['claude', '-p', '--tools', '', '--'])
 })
+
+test('skip survives reconciliation and unskip restores eligibility', t => {
+  const f = fixture(t)
+  f.call('scan')
+  const id = f.call('backlog').split(' ')[0]
+  f.call('skip', id)
+  f.call('scan', '--refresh')
+  f.call('run', '--now', '--backlog-only')
+  assert.match(f.call('backlog'), /skipped\/queued/)
+  assert(!fs.existsSync(join(f.home, 'trees', id)))
+  f.call('unskip', id)
+  f.call('run', '--now', '--backlog-only')
+  assert.match(f.call('backlog'), /review/)
+})
+
+test('tree removal protects edits, preserves the branch and allows retry', t => {
+  const f = fixture(t)
+  f.call('run', '--now')
+  const id = f.call('backlog').split(' ')[0], tree = join(f.home, 'trees', id)
+  for (const action of ['delete-tree', 'discard-tree']) {
+    assert.equal(spawnSync(cli, [action, id], { env: f.env }).status, 1)
+    assert(fs.existsSync(join(tree, 'result')))
+  }
+  f.call('discard-tree', id, '--yes')
+  assert(!fs.existsSync(tree))
+  assert(!f.call('review').includes(tree))
+  assert.equal(git(f.repo, 'rev-parse', 'qm/' + id), git(f.repo, 'rev-parse', 'HEAD'))
+  f.call('retry', id)
+  f.call('run', '--now', '--backlog-only')
+  assert(fs.existsSync(join(tree, 'result')))
+  git(tree, 'add', '.')
+  git(tree, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '-qm', 'save')
+  f.call('done', id)
+  f.call('delete-tree', id)
+  assert(!fs.existsSync(tree))
+  assert.match(f.call('backlog'), /done/)
+  assert.equal(git(f.repo, 'show', 'qm/' + id + ':result'), 'done')
+})

@@ -109,7 +109,9 @@ for (const action of ['install', 'uninstall', 'pause', 'resume', 'status', 'revi
     if (action === 'backlog' || action === 'status') for (const t of db.tasks()) if (t.status !== 'stale') console.log(line(t), t.provider || '', clean(t.reason || ''))
   })
 }
-for (const action of ['retry', 'approve', 'prioritize', 'cancel', 'done']) {
+for (const action of ['skip', 'unskip', 'delete-tree', 'retry', 'approve', 'prioritize', 'cancel', 'done']) {
   cli.command(action + ' <id>').action(id => { control(new Store(), id, action); console.log(action, id) })
 }
+cli.command('discard-tree <id>').requiredOption('--yes', 'Discard all uncommitted files, including ignored files')
+  .action(id => { control(new Store(), id, 'discard-tree'); console.log('discard-tree', id) })
 cli.parseAsync().catch(e => { console.error(clean(String(e))); process.exitCode = 1 })

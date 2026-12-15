@@ -18,7 +18,7 @@ function tail(path: string) {
   } finally { fs.closeSync(fd) }
 }
 export function line(t: Task) {
-  return [t.id, t.status.padEnd(10), 'P' + t.priority, t.effort, t.risk.padEnd(6), basename(t.repo), clean(t.title)].join('  ')
+  return [t.id, (t.skipped ? 'skipped/' + t.status : t.status).padEnd(10), 'P' + t.priority, t.effort, t.risk.padEnd(6), basename(t.repo), clean(t.title)].join('  ')
 }
 const views = ['Overview', 'Projects', 'Backlog', 'Agents', 'Worktrees', 'Review', 'Settings', 'Quota']
 const paint = (n: number, s: string) => '\x1b[38;5;' + n + 'm' + s + '\x1b[0m'
@@ -87,7 +87,7 @@ export function tui(db: Store, cfg: Config) {
     let header = ''
     let list: Task[] = [], rows: string[] = []
     if (tab === 0) {
-      rows = ['WORK QUEUE', ['queued', 'running', 'review', 'held', 'paused', 'failed'].map(s => tasks.filter(t => t.status === s).length + ' ' + s).join('   '),
+      rows = ['WORK QUEUE', ['queued', 'running', 'review', 'held', 'paused', 'failed'].map(s => tasks.filter(t => !t.skipped && t.status === s).length + ' ' + s).join('   '),
         '', 'PROVIDERS', ...agents.map(a => a.text), '', 'RECENT ACTIVITY',
         ...tasks.sort((a, b) => b.updated.localeCompare(a.updated)).slice(0, 6).map(t => t.status.padEnd(12) + t.title)]
       if (!tasks.length) rows.push('No tasks yet. Press s to scan projects with AI.')
@@ -114,7 +114,7 @@ export function tui(db: Store, cfg: Config) {
         const columns = (project: string, status: string, tree: string, title: string) =>
           [clip(project, projectWidth).padEnd(projectWidth), status.padEnd(10), tree.padEnd(treeWidth), title].join('  ')
         header = dim('  ' + columns('PROJECT', 'STATUS', 'WORKTREE', 'TASK'))
-        rows = list.map(t => columns(basename(t.repo), t.status, fullPath ? t.tree! : basename(t.tree!), t.title))
+        rows = list.map(t => columns(basename(t.repo), t.skipped ? 'skipped' : t.status, fullPath ? t.tree! : basename(t.tree!), t.title))
       } else rows = list.map(line)
     }
     const focused = focus.get(tab)
@@ -155,7 +155,7 @@ export function tui(db: Store, cfg: Config) {
       : ['↑↓ select', ...(t ? ['Enter details'] : []), 'Tab switch', 'q quit', '1–8 views']
     const actions = tab === 1 ? ['Space toggle', 'a enable all', 'n disable all']
       : tab === 7 ? ['c enable Claude quota in user settings']
-      : t ? ['a approve', '! prioritize', 'x cancel', 't retry', 'd merged'] : []
+      : t ? [...(tab === 4 ? ['w delete tree', 'X discard tree', 'd merged'] : tab === 2 ? [t.skipped ? 'k unskip' : 'k skip'] : []), 'a approve', '! prioritize', 'x cancel', 't retry', ...(tab === 4 ? [] : ['d merged'])] : []
     const screen = [
       accent(' QUOTAMAXXER') + '   ' + paint(db.paused() ? 215 : 114, state) + '   ' + dim(cfg.start + ' – ' + cfg.end + '  ·  ' + running.length + '/' + cfg.parallel + ' workers'),
       dim('─'.repeat(w)), views.map((v, i) => i === tab ? accent((i + 1) + ' ' + v) : dim((i + 1) + ' ' + v)).join('  '),
@@ -213,7 +213,10 @@ export function tui(db: Store, cfg: Config) {
       else if (s === 's' || s === 'r') confirm = s === 's' ? 'scan' : 'run'
       else if (selected) {
         const action = ({ a: 'approve', t: 'retry', x: 'cancel', d: 'done', '!': 'prioritize' } as Record<string, string>)[s]
-        if (action) confirm = action + ' ' + selected.id
+        if (tab === 2 && s === 'k') confirm = (selected.skipped ? 'unskip ' : 'skip ') + selected.id
+        else if (tab === 4 && s === 'w') confirm = 'delete-tree ' + selected.id
+        else if (tab === 4 && s === 'X') confirm = 'discard-tree ' + selected.id + ' LOSE edits + ignored files'
+        else if (action) confirm = action + ' ' + selected.id
       }
     } catch (e) { message = String(e) }
     render()

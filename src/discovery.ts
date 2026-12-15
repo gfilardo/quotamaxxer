@@ -260,7 +260,7 @@ export async function scan(pool: Pool, stop: () => string, refresh = false, forc
       db.transaction(() => {
         if (deep) db.set('deep:' + repo, Date.now())
         const counts = commitScan(db, repo, ctx, tasks, notes, possible, full)
-        const count = db.tasks().filter(t => t.repo === repo && !['cancelled', 'done', 'stale'].includes(t.status)).length
+        const count = db.tasks().filter(t => t.repo === repo && !t.skipped && !['cancelled', 'done', 'stale'].includes(t.status)).length
         Object.assign(project, { status: 'ready', updated: now(), fingerprint: ctx.fingerprint, count })
         db.set('projects', projects)
         db.set(checkpoint, {})

@@ -136,7 +136,7 @@ export type Task = {
   risk: string; effort: string; deps: string[]; local: boolean; status: string; updated: string
   firstSeen?: string; lastSeen?: string; sources?: string[]; aliases?: string[]; related?: string[]
   parent?: string; confidence?: string; observedHead?: string; assessment?: string
-  pendingReview?: boolean; suggested?: boolean; model?: string; reviewer?: string; feedback?: string; reviewModel?: string
+  skipped?: boolean; pendingReview?: boolean; suggested?: boolean; model?: string; reviewer?: string; feedback?: string; reviewModel?: string
   provider?: string; tree?: string; log?: string; changes?: string; output?: string; base?: string; reason?: string
 }
 export type Project = { repo: string; fingerprint: string; status: string; count: number; updated: string }
