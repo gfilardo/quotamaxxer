@@ -57,15 +57,15 @@ Wait for an active scan or run to finish before starting another. Use `4` to sel
 
 ### Navigate the dashboard
 
-Press a number to jump to a view. Use `Tab` or `Shift+Tab` to cycle forward or backward. In task lists, press `Enter` to open details, `↑` / `↓` to scroll and `Esc` to return.
+Press a number to jump to a view. Use `Tab` or `Shift+Tab` to cycle forward or backward. In task lists, press `Enter` to open details, `↑` / `↓` to scroll and `Esc` to return to the same selected task. Each task list remembers your selection when you switch tabs. Highlighted keys in brackets at the bottom show the available shortcuts.
 
 | Key | View | What to look for |
 | --- | --- | --- |
 | `1` | Overview | Queue counts, provider status and recent activity |
 | `2` | Projects | Repository checkboxes |
 | `3` | Backlog | Task descriptions, dependencies and reasons for holds |
-| `4` | Agents | Worker status and live output for the selected agent |
-| `5` | Worktrees | Paths to the separate Git checkouts where agents work |
+| `4` | Agents | Worker status and live output. “Scanning projects” means the provider is looking for tasks |
+| `5` | Worktrees | Project, status, worktree and task. On narrow terminals, press `Enter` for the full path |
 | `6` | Review | Completed changes, failed attempts and agent feedback |
 | `7` | Settings | Configuration file path, project roots, hours and worker limits |
 | `8` | Quota | Provider usage, reset times and routing history |

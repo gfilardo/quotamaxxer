@@ -26,6 +26,19 @@ const accent = (s: string) => paint(80, s)
 const dim = (s: string) => paint(245, s)
 const color = (s: string) => /^(?:failed|missing|error)|\b[1-9]\d* failed|  Missing|signed out|unknown/i.test(s) ? 203 : /review|ready|found/i.test(s) ? 114 : 252
 const clip = (s: string, n: number) => s.length > n ? s.slice(0, Math.max(0, n - 1)) + '…' : s
+// Measure plain labels before adding ANSI colors so shortcuts never split.
+function shortcuts(width: number, labels: string[]) {
+  const parts: string[] = []
+  let used = 0
+  for (const label of labels) {
+    const split = label.indexOf(' ')
+    const size = label.length + 2 + (parts.length ? 2 : 0)
+    if (used + size > width) continue
+    parts.push(accent('[' + label.slice(0, split) + ']') + paint(252, label.slice(split)))
+    used += size
+  }
+  return parts.join('  ')
+}
 export function tui(db: Store, cfg: Config) {
   const { stdin, stdout } = process
   if (!stdin.isTTY || !stdout.isTTY) throw Error('Use an interactive terminal or run quotamaxxer status')
@@ -41,7 +54,7 @@ export function tui(db: Store, cfg: Config) {
       if (tab === 7) await refreshUsage(db, current, results)
     }
   }
-  let focused = ''
+  const focus = new Map<number, string>()
   const exit = () => {
     stdout.write('\x1b[?25h\x1b[?1049l')
     stdin.setRawMode(false); stdin.pause()
@@ -59,7 +72,7 @@ export function tui(db: Store, cfg: Config) {
     } finally { fs.closeSync(fd) }
   }
   function draw() {
-    const w = Math.max(16, stdout.columns - 3), h = Math.max(1, stdout.rows - 11)
+    const w = Math.max(16, stdout.columns - 3), h = Math.max(1, stdout.rows - 12)
     const tasks = db.tasks(), running = tasks.filter(t => t.status === 'running')
     const busy = db.busy(), activity = busy ? db.get('activity', 'Starting') : 'Idle'
     const state = db.paused() ? 'PAUSED' : busy ? 'ACTIVE' : within(cfg) ? 'IN WINDOW' : 'STANDBY'
@@ -67,10 +80,11 @@ export function tui(db: Store, cfg: Config) {
       const until = db.get('limit:' + a.name, 0), worker = db.get<{ pid: number, log: string } | null>('worker:' + a.name, null)
       const title = running.find(t => t.provider === a.name)?.title
       return {
-        text: a.name.padEnd(15) + (busy && worker ? '● ' + (title || 'Discovery') : !a.path ? 'Missing' :
+        text: a.name.padEnd(15) + (busy && worker ? '● ' + (title || (activity.startsWith(a.name + ' reviewing ') ? 'Reviewing changes' : 'Scanning projects')) : !a.path ? 'Missing' :
           until > Date.now() ? 'Cooling until ' + new Date(until).toLocaleTimeString() : a.auth), log: busy ? worker?.log : undefined
       }
     })
+    let header = ''
     let list: Task[] = [], rows: string[] = []
     if (tab === 0) {
       rows = ['WORK QUEUE', ['queued', 'running', 'review', 'held', 'paused', 'failed'].map(s => tasks.filter(t => t.status === s).length + ' ' + s).join('   '),
@@ -93,9 +107,18 @@ export function tui(db: Store, cfg: Config) {
       'Cooldown ' + cfg.cooldown_minutes + ' min', '', ...providers.map(a => a.text)]
     else {
       list = tasks.filter(t => tab === 2 ? !['stale', 'done'].includes(t.status) : tab === 4 ? !!t.tree : ['review', 'failed', 'done'].includes(t.status))
-      rows = list.map(t => tab === 4 ? t.status.padEnd(10) + '  ' + t.tree + '  ' + t.title : line(t))
+      if (tab === 4) {
+        const projectWidth = Math.min(26, Math.floor(w / 4))
+        const fullPath = list.every(t => (t.tree?.length || 0) + projectWidth + 36 <= w)
+        const treeWidth = list.reduce((n, t) => Math.max(n, (fullPath ? t.tree! : basename(t.tree!)).length), 8)
+        const columns = (project: string, status: string, tree: string, title: string) =>
+          [clip(project, projectWidth).padEnd(projectWidth), status.padEnd(10), tree.padEnd(treeWidth), title].join('  ')
+        header = dim('  ' + columns('PROJECT', 'STATUS', 'WORKTREE', 'TASK'))
+        rows = list.map(t => columns(basename(t.repo), t.status, fullPath ? t.tree! : basename(t.tree!), t.title))
+      } else rows = list.map(line)
     }
-    if (expanded && focused) {
+    const focused = focus.get(tab)
+    if (focused) {
       const next = list.findIndex(t => t.id === focused)
       if (next < 0) expanded = false
       else index = next
@@ -103,6 +126,7 @@ export function tui(db: Store, cfg: Config) {
     length = rows.length
     index = Math.max(0, Math.min(index, length - 1))
     selected = list[index]
+    if (selected) focus.set(tab, selected.id)
     const t = selected
     let body: string[] = []
     if (expanded && t) {
@@ -126,13 +150,20 @@ export function tui(db: Store, cfg: Config) {
       }
     }
     if (!body.length) body.push(dim('  Nothing here yet'))
+    const navigation = expanded
+      ? ['Esc back to ' + views[tab], '↑↓ scroll', 'Tab switch', 'q quit']
+      : ['↑↓ select', ...(t ? ['Enter details'] : []), 'Tab switch', 'q quit', '1–8 views']
+    const actions = tab === 1 ? ['Space toggle', 'a enable all', 'n disable all']
+      : tab === 7 ? ['c enable Claude quota in user settings']
+      : t ? ['a approve', '! prioritize', 'x cancel', 't retry', 'd merged'] : []
     const screen = [
       accent(' QUOTAMAXXER') + '   ' + paint(db.paused() ? 215 : 114, state) + '   ' + dim(cfg.start + ' – ' + cfg.end + '  ·  ' + running.length + '/' + cfg.parallel + ' workers'),
       dim('─'.repeat(w)), views.map((v, i) => i === tab ? accent((i + 1) + ' ' + v) : dim((i + 1) + ' ' + v)).join('  '),
-      ' ' + clip(clean(activity), w - 1), '', ...body.slice(0, h), ...Array(Math.max(0, h - body.length)).fill(''),
-      dim('─'.repeat(w)), paint(215, clip(confirm ? 'Confirm ' + confirm + '?  y yes · any other key cancels' : clean(message), w)),
-      dim(clip(tab === 1 ? '↑↓ select   Space toggle   a enable all   n disable all' : '↑↓ select   Enter details   Tab switch   s scan  D deep  r run   p pause/resume   q close', w)),
-      dim(clip(tab === 7 ? 'c enable Claude quota in user settings   Tab switch   q close' : tab === 1 ? 'Tab switch   s scan   D deep   r run   q close' : 'a approve   ! prioritize   x cancel   t retry   d mark merged   1–8 views', w))
+      ' ' + clip(clean(activity), w - 1), expanded ? '' : header, ...body.slice(0, h), ...Array(Math.max(0, h - body.length)).fill(''),
+      dim('─'.repeat(w)), paint(215, clip(confirm ? 'Confirm ' + confirm + '?' : clean(message), w)),
+      shortcuts(w, confirm ? ['y confirm', 'Esc cancel'] : navigation),
+      confirm ? '' : shortcuts(w, actions),
+      confirm ? '' : shortcuts(w, ['s scan', 'D deep scan', 'r run now', db.paused() ? 'p resume' : 'p pause'])
     ]
     if (stdout.columns < 108) screen[2] = views.map((v, i) => i === tab ? accent((i + 1) + ' ' + v) : dim(String(i + 1))).join('  ')
     if (stdout.columns < 65 || stdout.rows < 14) {
@@ -163,11 +194,14 @@ export function tui(db: Store, cfg: Config) {
         if (tab === 1) paths = projectPaths(cfg)
         if (tab === 3 || tab === 6 || tab === 7) void refresh()
       } else if (k.name === 'return' || k.name === 'escape') {
-        expanded = k.name === 'return' && !!selected && !expanded; focused = selected?.id || ''; scroll = 0
+        expanded = k.name === 'return' && !!selected && !expanded; scroll = 0
       } else if (k.name === 'up' || k.name === 'down') {
         const delta = k.name === 'up' ? -1 : 1
         if (expanded) scroll = Math.max(0, scroll + delta)
-        else index = Math.max(0, Math.min(length - 1, index + delta))
+        else {
+          focus.delete(tab)
+          index = Math.max(0, Math.min(length - 1, index + delta))
+        }
       } else if (tab === 1 && paths.length && (k.name === 'space' || s === 'a' || s === 'n')) {
         const single = k.name === 'space'
         const enabled = single ? cfg.exclude.includes(paths[index]) : s === 'a'
